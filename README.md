@@ -1,6 +1,6 @@
 # 🛡️ AML Guardian - Behavioral Forensics Platform
 
-A hackathon-ready, explainable AI system for detecting blockchain money laundering using behavioral heuristics and graph risk scoring.
+An explainable AI system for detecting blockchain money laundering using behavioral heuristics and graph risk scoring.
 
 ## 🚀 Features
 - **Behavioral Analysis**: Detects automation (bots), urgency (gas overpaying), and timing patterns.
