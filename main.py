@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
+from analysis import router as analysis_router
 from data import get_all_wallets, get_top_wallets, get_wallet_by_id
 
 app = FastAPI(
@@ -8,14 +9,9 @@ app = FastAPI(
     version="2.0"
 )
 
-# Enable CORS for frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # For hackathon demo purposes, allow all
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Both Vite servers forward /api on the dashboard's own origin.
+load_dotenv()
+app.include_router(analysis_router)
 
 # --------------------
 # Helper functions

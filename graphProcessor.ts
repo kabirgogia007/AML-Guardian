@@ -1,6 +1,6 @@
 
-import { GraphData, WalletNode, GraphEdge } from '../types';
-import { RAW_WALLET_DATA } from '../constants';
+import { GraphData, WalletNode, GraphEdge } from './types';
+import { RAW_WALLET_DATA } from './constants';
 
 /**
  * Normalizes the wallet_score (roughly 8-14) to a 0-100 scale for UI progress bars.

@@ -1,310 +1,252 @@
-
-import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  Search, 
-  Upload, 
-  AlertTriangle, 
-  RefreshCw, 
-  BrainCircuit,
-  Filter,
-  Download,
-  Calculator,
-  ChevronRight,
-  Database,
-  GitBranch,
-  Activity,
-  History,
-  ShieldCheck,
-  Zap
+import React, { useMemo, useState } from 'react';
+import {
+  Activity, AlertTriangle, ArrowUpRight, BrainCircuit, ChevronRight,
+  Download, GitBranch, RefreshCw, Search, ShieldAlert, Wallet, X
 } from 'lucide-react';
-import { GraphData, WalletNode, AnalysisResult } from './types';
-import { NAV_ITEMS, RAW_WALLET_DATA } from './constants';
-import { generateGraphFromScores } from './services/graphProcessor';
-import { analyzeGraphTopology } from './services/geminiService';
-import GraphCanvas from './components/GraphCanvas';
-import WalletDetails from './components/WalletDetails';
+import type { GraphData, WalletNode, AnalysisResult } from './types';
+import { NAV_ITEMS } from './constants';
+import { generateGraphFromScores } from './graphProcessor';
+import { analyzeGraphTopology } from './geminiService';
+import GraphCanvas from './GraphCanvas';
+import WalletDetails from './WalletDetails';
+
+const levels = { illicit: 'High', mule: 'Medium', clean: 'Low' };
+
+function exportLedger(wallets: WalletNode[]) {
+  const rows = wallets.map(w => [w.id, levels[w.type], w.wallet_score, w.mean_score, w.max_score, w.illicit_ratio]);
+  const csv = ['wallet_id,risk,wallet_score,mean_score,max_score,illicit_ratio',
+    ...rows.map(row => row.join(','))].join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  link.download = 'aml-guardian-wallets.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function Brand() {
+  return <div className="flex items-center gap-2.5">
+    <span className="bg-indigo-600 rounded-xl p-2 shadow-lg shadow-indigo-600/25">
+      <AlertTriangle size={21} />
+    </span>
+    <span className="font-black text-xl tracking-tighter italic uppercase">Smurf<span className="text-indigo-400">Hunter</span></span>
+  </div>;
+}
+
+const demoBadge = <span className="flex items-center gap-2 text-xs font-bold text-slate-400">
+  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />Demo data
+</span>;
 
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [graphData, setGraphData] = useState<GraphData>(generateGraphFromScores());
+  const [graphData, setGraphData] = useState<GraphData>(generateGraphFromScores);
   const [selectedWallet, setSelectedWallet] = useState<WalletNode | null>(null);
+  const [focus, setFocus] = useState<WalletNode | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [scanError, setScanError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  
-  // Enhanced Wallet Lookup logic
-  const foundWallet = useMemo(() => {
-    if (!searchQuery) return null;
-    const query = searchQuery.toUpperCase().trim();
-    // Look up in our "Excel Sheet" (RAW_WALLET_DATA)
-    const match = RAW_WALLET_DATA.find(w => w.wallet_id === query);
-    if (match) {
-        // Find the node in the current graph instance to highlight it
-        return graphData.nodes.find(n => n.id === match.wallet_id) || null;
-    }
-    return null;
-  }, [searchQuery, graphData]);
+  const [risk, setRisk] = useState('All');
+  const [showMatches, setShowMatches] = useState(false);
+  const ranked = useMemo(() => [...graphData.nodes].sort((a, b) => b.wallet_score - a.wallet_score), [graphData]);
+  const high = ranked.filter(w => w.type === 'illicit');
+  const ledger = ranked.filter(w => risk === 'All' || levels[w.type] === risk);
+  const query = searchQuery.trim().toUpperCase();
+  const matches = graphData.nodes.filter(w => w.id.includes(query))
+    .sort((a, b) => a.id.length - b.id.length);
+  const neighborhood = useMemo(() => {
+    if (!focus) return graphData;
+    const links = graphData.links.filter(l => l.source === focus.id || l.target === focus.id);
+    const ids = new Set([focus.id, ...links.flatMap(l => [l.source, l.target])]);
+    return { nodes: graphData.nodes.filter(w => ids.has(w.id)), links };
+  }, [graphData, focus]);
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (foundWallet) {
-      setSelectedWallet(foundWallet);
-    }
-  };
+  function navigate(tab: string) {
+    setSelectedWallet(null);
+    setShowMatches(false);
+    setSearchQuery('');
+    setFocus(null);
+    setActiveTab(tab);
+  }
 
-  const handleAnalyze = async () => {
-    setIsAnalyzing(true);
-    const result = await analyzeGraphTopology(graphData);
-    setAnalysis(result);
-    setIsAnalyzing(false);
-  };
+  function inspect(wallet: WalletNode) {
+    setSelectedWallet(wallet);
+    setShowMatches(false);
+    setSearchQuery('');
+  }
 
-  const handleRefresh = () => {
-    setGraphData(generateGraphFromScores());
+  async function handleAnalyze() {
+    navigate('dashboard');
+    setScanError('');
     setAnalysis(null);
-  };
+    setIsAnalyzing(true);
+    try {
+      setAnalysis(await analyzeGraphTopology(graphData));
+    } catch (error) {
+      setScanError(error instanceof Error && error.name === 'Error'
+        ? error.message
+        : 'Scan unavailable. Check that FastAPI is running and try again.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
+  function handleRefresh() {
+    navigate('dashboard');
+    setGraphData(generateGraphFromScores());
+    setScanError('');
+    setAnalysis(null);
+  }
+
+  const monitor = activeTab === 'dashboard';
+  const graph = monitor ? graphData : neighborhood;
+  const network = (
+    <section className={monitor ? 'network monitor-network' : 'network explorer-network'}>
+      <div className="flex items-center justify-between gap-2 px-4 pt-4 lg:px-7 lg:pt-6">
+        <div>
+          <h2 className="font-bold text-base lg:text-xl tracking-tight">{focus?.id ?? (monitor ? 'Transaction graph' : 'Graph Explorer')}</h2>
+          {!monitor && <p className="text-xs text-slate-400 mt-1">{graph.nodes.length} wallets · {graph.links.length} transfers</p>}
+        </div>
+        {monitor && <button className="icon-button" aria-label="Expand graph" onClick={() => navigate('explorer')}><ArrowUpRight size={18} /></button>}
+        {focus && <button className="small-action" onClick={() => setFocus(null)}>Full graph <X size={14} /></button>}
+      </div>
+      <div className="flex-1 min-h-0">
+        <GraphCanvas key={focus?.id ?? activeTab} data={graph} onNodeClick={inspect} />
+      </div>
+      <div className="flex justify-center gap-5 pb-4 pt-1 text-xs font-medium text-slate-300">
+        {Object.entries(levels).map(([key, label]) => <span key={key} className="flex items-center gap-1.5">
+          <span className={'risk-dot ' + key} />{label} risk
+        </span>)}
+      </div>
+    </section>
+  );
 
   return (
-    <div className="flex h-screen w-full bg-[#020617] text-slate-100 selection:bg-indigo-500/30 font-['Space_Grotesk']">
-      {/* Navigation Sidebar */}
-      <nav className="w-20 lg:w-64 border-r border-white/5 bg-slate-900/40 backdrop-blur-xl flex flex-col p-4 z-20">
-        <div className="mb-10 flex items-center gap-3 px-2">
-          <div className="w-10 h-10 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-600/30">
-            <AlertTriangle className="text-white" size={24} />
-          </div>
-          <span className="hidden lg:block font-black text-xl tracking-tighter italic uppercase">Smurf<span className="text-indigo-500">Hunter</span></span>
-        </div>
-
-        <div className="flex-1 space-y-2">
+    <div className="app-shell" onKeyDown={e => {
+      if (e.key === 'Escape') { setSelectedWallet(null); setShowMatches(false); }
+    }}>
+      <nav aria-label="Main" className="primary-nav">
+        <div className="hidden lg:block mb-10 px-2"><Brand /></div>
+        <div className="nav-items">
           {NAV_ITEMS.map(item => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center gap-3 p-3 rounded-2xl transition-all duration-300 ${
-                activeTab === item.id 
-                ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-600/30 shadow-[0_0_20px_rgba(79,70,229,0.15)]' 
-                : 'text-slate-500 hover:bg-white/5 hover:text-slate-200'
-              }`}
-            >
-              <span className={activeTab === item.id ? 'text-indigo-400' : 'text-slate-500'}>{item.icon}</span>
-              <span className="hidden lg:block font-bold text-sm tracking-wide">{item.label}</span>
+            <button key={item.id} aria-current={activeTab === item.id ? 'page' : undefined}
+              onClick={() => navigate(item.id)}>
+              {item.icon}{item.label}
             </button>
           ))}
         </div>
-
-        <div className="mt-auto p-4 glass rounded-3xl border border-white/5 text-center">
-            <div className="text-[9px] text-slate-500 uppercase font-black tracking-[0.2em] mb-2">Network Feed</div>
-            <div className="flex items-center justify-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse shadow-[0_0_8px_rgba(34,211,238,0.8)]"></div>
-                <span className="text-[10px] font-mono font-bold tracking-tight opacity-70 italic">SYNCED TO SHEET</span>
-            </div>
+        <div className="hidden lg:block mt-auto px-3 py-4">
+          <p className="text-sm font-bold mb-2">AML Guardian</p>
+          {demoBadge}
         </div>
       </nav>
-
-      {/* Main Container */}
-      <main className="flex-1 flex flex-col overflow-hidden relative">
-        {/* Universal Search Header */}
-        <header className="h-20 border-b border-white/5 flex items-center justify-between px-8 bg-[#020617]/80 backdrop-blur-md sticky top-0 z-10">
-          <form onSubmit={handleSearch} className="relative w-1/3 group">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 group-focus-within:text-indigo-400 transition-colors" size={18} />
-            <input 
-              type="text" 
-              placeholder="Search Wallet ID (e.g. WALLET_15)..." 
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-900/50 border border-white/10 rounded-2xl py-3.5 pl-12 pr-6 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all font-mono text-sm"
-            />
-            {foundWallet && (
-              <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-1.5 animate-in fade-in slide-in-from-right-2 duration-300">
-                <div className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${foundWallet.suspicionScore > 70 ? 'bg-red-500/20 text-red-500' : 'bg-cyan-500/20 text-cyan-400'}`}>
-                    MATCH FOUND
-                </div>
-              </div>
-            )}
-          </form>
-
-          <div className="flex items-center gap-4">
-            <button 
-              onClick={handleRefresh}
-              className="p-3 text-slate-400 hover:text-white hover:bg-white/5 rounded-2xl transition-all border border-transparent hover:border-white/10"
-              title="Reload Dataset"
-            >
-                <RefreshCw size={20} />
+      <main className="flex-1 flex flex-col min-w-0 min-h-0">
+        <header className="shrink-0 relative z-20 border-b border-white/5 px-4 lg:px-8 py-3 lg:py-4">
+          <div className="flex lg:hidden items-center justify-between mb-3"><Brand />{demoBadge}</div>
+          <div className="flex items-center gap-2 lg:gap-4">
+            <form className="relative flex-1 min-w-0 lg:max-w-md mr-auto" onSubmit={e => {
+              e.preventDefault();
+              if (query && matches.length) { inspect(matches[0]); e.currentTarget.querySelector('input')?.blur(); }
+            }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setShowMatches(false); }}>
+              <Search size={17} className="absolute top-3.5 left-3.5 text-slate-400" />
+              <input aria-label="Search wallet ID" placeholder="Search wallet ID" value={searchQuery}
+                autoComplete="off" enterKeyHint="search"
+                onFocus={() => setShowMatches(true)}
+                onChange={e => { setSearchQuery(e.target.value); setShowMatches(true); }}
+                className="w-full bg-slate-900/70 border border-white/10 rounded-xl h-11 pl-10 pr-2 focus:outline-none focus:ring-2 focus:ring-indigo-500/50" />
+              {query && showMatches && <div className="absolute top-full mt-1 w-full bg-slate-900 border border-white/10 rounded-xl shadow-xl overflow-hidden">
+                {matches.slice(0, 5).map(w => <button type="button" key={w.id}
+                  onMouseDown={e => e.preventDefault()} onClick={() => inspect(w)}
+                  className="flex items-center gap-2 p-3 w-full hover:bg-slate-800 text-sm">
+                  <span className={'risk-dot ' + w.type} />{w.id}
+                </button>)}
+                {!matches.length && <p className="p-3 text-xs text-slate-400">No matching wallet</p>}
+              </div>}
+            </form>
+            <button onClick={handleRefresh} disabled={isAnalyzing} className="icon-button" title="Reload Dataset" aria-label="Reload Dataset">
+              <RefreshCw size={18} />
             </button>
-            <button 
-              onClick={handleAnalyze}
-              disabled={isAnalyzing}
-              className="flex items-center gap-3 px-6 py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-2xl font-black shadow-lg shadow-indigo-600/30 transition-all text-sm uppercase tracking-tighter"
-            >
-              {isAnalyzing ? <RefreshCw className="animate-spin" size={16} /> : <BrainCircuit size={18} />}
-              AI Scan Analysis
+            <button onClick={handleAnalyze} disabled={isAnalyzing} aria-label="AI Scan Analysis"
+              className="flex items-center gap-2 px-3 lg:px-5 h-11 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 rounded-xl font-bold shadow-lg shadow-indigo-600/20 text-sm">
+              {isAnalyzing ? <RefreshCw className="animate-spin" size={17} /> : <BrainCircuit size={18} />}
+              <span>AI Scan<span className="hidden lg:inline"> Analysis</span></span>
             </button>
           </div>
         </header>
-
-        {/* Dynamic Views */}
-        <div className="flex-1 flex overflow-hidden">
-          
-          {/* VIEW: DASHBOARD (Monitor) */}
-          {activeTab === 'dashboard' && (
-            <div className="flex-1 flex overflow-hidden">
-                <div className="w-80 border-r border-white/5 p-6 space-y-8 overflow-y-auto bg-slate-950/20">
-                    <div className="flex items-center justify-between">
-                        <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Monitor Feed</h3>
-                        <Activity size={14} className="text-indigo-500" />
-                    </div>
-
-                    {/* Quick Risk Stat */}
-                    <div className="grid grid-cols-2 gap-3">
-                        <div className="glass p-4 rounded-2xl border border-white/5">
-                            <div className="text-[9px] text-slate-500 uppercase font-black">High Risk</div>
-                            <div className="text-xl font-bold text-red-500">
-                                {RAW_WALLET_DATA.filter(w => w.wallet_score >= 12).length}
-                            </div>
-                        </div>
-                        <div className="glass p-4 rounded-2xl border border-white/5">
-                            <div className="text-[9px] text-slate-500 uppercase font-black">Tracked</div>
-                            <div className="text-xl font-bold text-cyan-400">{RAW_WALLET_DATA.length}</div>
-                        </div>
-                    </div>
-
-                    {/* Forensic Search Results */}
-                    {foundWallet ? (
-                        <div className="space-y-4 animate-in zoom-in-95 duration-300">
-                            <div className="text-[10px] font-black uppercase text-indigo-400 flex items-center gap-2">
-                                <Zap size={14} /> Identity Cross-Reference
-                            </div>
-                            <div className={`p-5 rounded-3xl border ${foundWallet.suspicionScore > 70 ? 'bg-red-500/10 border-red-500/20' : 'bg-indigo-500/10 border-indigo-500/20'}`}>
-                                <div className="text-xl font-black mb-1">{foundWallet.id}</div>
-                                <div className="text-[10px] font-bold text-slate-400 mb-4">MATCHED FROM CSV DATA</div>
-                                
-                                <div className="space-y-2">
-                                    <div className="flex justify-between text-xs">
-                                        <span className="text-slate-500">Risk Score</span>
-                                        <span className={`font-bold ${foundWallet.suspicionScore > 70 ? 'text-red-500' : 'text-cyan-400'}`}>{foundWallet.wallet_score.toFixed(2)}</span>
-                                    </div>
-                                    <div className="flex justify-between text-xs">
-                                        <span className="text-slate-500">Illicit Ratio</span>
-                                        <span className="text-slate-300 font-bold">{(foundWallet.illicit_ratio * 100).toFixed(0)}%</span>
-                                    </div>
-                                </div>
-                                <button 
-                                    onClick={() => setSelectedWallet(foundWallet)}
-                                    className="w-full mt-4 py-2 bg-indigo-600 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-500 transition-all"
-                                >
-                                    Focus in Graph
-                                </button>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="glass p-6 rounded-3xl border border-dashed border-white/10 text-center opacity-40">
-                            <Search className="mx-auto mb-3 text-slate-500" size={24} />
-                            <p className="text-[10px] font-bold uppercase tracking-widest">Search Wallet ID<br/>to Cross-Ref Score</p>
-                        </div>
-                    )}
-
-                    {/* AI Scan History Snippet */}
-                    <div className="space-y-4">
-                        <div className="text-[10px] font-black uppercase text-slate-500 tracking-[0.1em] flex items-center justify-between">
-                            <span>Analysis Results</span>
-                            <History size={12} />
-                        </div>
-                        {analysis ? (
-                           <div className="glass p-5 rounded-3xl border border-indigo-500/20 animate-in fade-in duration-500">
-                                <div className="text-xs font-bold text-indigo-400 mb-2">Topology Verified</div>
-                                <p className="text-[11px] text-slate-300 leading-relaxed italic">"{analysis.summary.slice(0, 100)}..."</p>
-                           </div>
-                        ) : (
-                           <div className="text-[10px] text-slate-600 text-center font-bold">No recent scans.</div>
-                        )}
-                    </div>
-                </div>
-
-                <div className="flex-1 bg-slate-900/10 relative overflow-hidden">
-                    <GraphCanvas data={graphData} onNodeClick={setSelectedWallet} />
-                </div>
-            </div>
-          )}
-
-          {/* VIEW: EXPLORER */}
-          {activeTab === 'explorer' && (
-            <div className="flex-1 relative bg-slate-950">
-              <div className="absolute top-8 left-8 z-10 space-y-2 pointer-events-none">
-                <h3 className="text-xl font-black uppercase italic tracking-tighter">Graph <span className="text-indigo-500 text-2xl">Explorer</span></h3>
-                <div className="flex items-center gap-4 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                    <span className="flex items-center gap-1.5"><ShieldCheck size={12} className="text-green-500" /> Layering Detection On</span>
-                    <span className="flex items-center gap-1.5"><History size={12} className="text-indigo-400" /> {graphData.links.length} Relations</span>
-                </div>
+        <div className="flex flex-1 min-h-0">
+          {monitor && <div className="monitor" key={isAnalyzing ? 'scanning' : 'monitor'}>
+            <div className="monitor-feed">
+              <div className="hidden lg:flex items-center justify-between">
+                <h2 className="text-lg font-bold">Monitor feed</h2><Activity size={18} className="text-indigo-400" />
               </div>
-              <GraphCanvas data={graphData} onNodeClick={setSelectedWallet} />
-            </div>
-          )}
-
-          {/* VIEW: LEDGER */}
-          {activeTab === 'database' && (
-            <div className="flex-1 overflow-auto p-12 bg-slate-950/80">
-               <div className="max-w-6xl mx-auto space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  <div className="flex items-center justify-between border-b border-white/5 pb-8">
-                    <div>
-                      <h2 className="text-4xl font-black tracking-tighter uppercase italic mb-1">Sheet <span className="text-indigo-500">Registry</span></h2>
-                      <p className="text-slate-500 font-medium">Full comparative list of all 25 wallet IDs provided in the dataset.</p>
-                    </div>
-                    <button className="flex items-center gap-2 px-8 py-3 bg-indigo-600/10 border border-indigo-600/20 text-indigo-400 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-indigo-600 hover:text-white transition-all shadow-xl">
-                      <Download size={16} /> Export Sheet
-                    </button>
+              {(isAnalyzing || analysis || scanError) && <div className="glass p-4 rounded-2xl text-sm leading-relaxed">
+                {scanError ? <p role="alert" className="text-amber-300">{scanError}</p> :
+                  isAnalyzing ? <p role="status">Analyzing graph…</p> :
+                  analysis && <><h3 className="font-bold text-indigo-300 mb-1">AI analysis · {analysis.riskAssessment} risk</h3>
+                  <p>{analysis.summary}</p>
+                  <details className="mt-2 text-slate-300"><summary className="cursor-pointer">Reasoning</summary>{analysis.reasoning}</details></>}
+              </div>}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { label: 'Wallets', value: ranked.length, icon: <Wallet size={15} className="text-cyan-400" /> },
+                  { label: 'High risk', value: high.length, icon: <ShieldAlert size={15} className="text-red-400" /> },
+                  { label: 'Transfers', value: graphData.links.length, icon: <GitBranch size={15} className="text-indigo-400" /> }
+                ].map(stat => <div className="glass rounded-2xl px-3 py-3" key={stat.label}>
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">{stat.icon}{stat.label}</div>
+                  <div className="font-bold text-2xl leading-tight mt-1">{stat.value}</div>
+                </div>)}
+              </div>
+              <section className="watchlist">
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="font-bold">High-risk wallets</h2>
+                  <button className="text-xs font-bold text-indigo-300 py-2" onClick={() => { setRisk('All'); navigate('database'); }}>View ledger →</button>
+                </div>
+                {high.map(w => <button key={w.id} onClick={() => inspect(w)}
+                  className="w-full flex items-center gap-3 border-b border-white/5 py-3 hover:bg-white/5">
+                  <span className="rounded-xl p-2.5 bg-red-500/10 text-red-400"><Wallet size={17} /></span>
+                  <div className="text-left flex-1 text-sm font-bold">{w.id}
+                    <div className="h-1 mt-2 w-full rounded-full bg-slate-800"><div className="h-full rounded-full bg-red-400" style={{width: w.suspicionScore + '%'}} /></div>
                   </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {RAW_WALLET_DATA.map(item => (
-                       <div 
-                        key={item.wallet_id}
-                        onClick={() => {
-                            const node = graphData.nodes.find(n => n.id === item.wallet_id);
-                            if (node) { setSelectedWallet(node); setActiveTab('dashboard'); }
-                        }}
-                        className="glass p-6 rounded-[2.5rem] border border-white/5 hover:border-indigo-500/50 hover:translate-y-[-4px] cursor-pointer transition-all group"
-                       >
-                            <div className="flex justify-between items-start mb-6">
-                                <div className="text-xl font-black group-hover:text-indigo-400 transition-colors">{item.wallet_id}</div>
-                                <div className={`px-3 py-1 rounded-full text-[10px] font-black uppercase border ${
-                                    item.wallet_score >= 12 ? 'bg-red-500/10 border-red-500/30 text-red-500' :
-                                    item.wallet_score >= 10 ? 'bg-amber-500/10 border-amber-500/30 text-amber-500' :
-                                    'bg-cyan-500/10 border-cyan-500/30 text-cyan-400'
-                                }`}>
-                                    {item.wallet_score >= 12 ? 'High' : item.wallet_score >= 10 ? 'Med' : 'Low'}
-                                </div>
-                            </div>
-                            
-                            <div className="space-y-3">
-                                <div className="flex justify-between items-end">
-                                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">W-Score</span>
-                                    <span className="text-xl font-mono font-bold text-slate-200">{item.wallet_score.toFixed(2)}</span>
-                                </div>
-                                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                                    <div 
-                                        className={`h-full transition-all duration-1000 ${item.wallet_score >= 12 ? 'bg-red-500' : 'bg-indigo-500'}`} 
-                                        style={{ width: `${((item.wallet_score - 8) / 6) * 100}%` }}
-                                    />
-                                </div>
-                                <div className="flex justify-between text-[10px] font-mono text-slate-600">
-                                    <span>IL-RATIO: {(item.illicit_ratio * 100).toFixed(0)}%</span>
-                                    <span>MAX: {item.max_score.toFixed(1)}</span>
-                                </div>
-                            </div>
-                       </div>
-                    ))}
-                  </div>
-               </div>
+                  <span className="mono text-sm text-red-300">{w.wallet_score.toFixed(2)}</span><ChevronRight size={15} className="text-slate-500" />
+                </button>)}
+              </section>
             </div>
-          )}
-
-          {/* Forensic Detail Sidebar */}
-          <aside className={`fixed lg:relative top-0 right-0 h-full w-96 z-30 transition-all duration-500 transform ${selectedWallet ? 'translate-x-0 opacity-100 shadow-[-40px_0_60px_rgba(0,0,0,0.8)]' : 'translate-x-full opacity-0 pointer-events-none'}`}>
-            <WalletDetails 
-              wallet={selectedWallet} 
-              onClose={() => setSelectedWallet(null)} 
-            />
-          </aside>
+            {network}
+          </div>}
+          {activeTab === 'explorer' && network}
+          {activeTab === 'database' && <section className="flex-1 min-w-0 overflow-auto p-4 lg:p-9">
+            <div className="max-w-6xl mx-auto">
+              <div className="flex justify-between items-center">
+                <h2 className="text-2xl lg:text-3xl font-bold tracking-tight">Wallet ledger</h2>
+                <button className="small-action" onClick={() => exportLedger(ledger)}><Download size={16} />Export CSV</button>
+              </div>
+              <div className="flex gap-2 my-5">
+                {['All', ...Object.values(levels)].map(label => <button key={label} aria-pressed={risk === label}
+                  className="filter" onClick={() => setRisk(label)}>{label}</button>)}
+              </div>
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-5">
+                {ledger.map(w => <button key={w.id} className="glass rounded-2xl text-left p-5 hover:border-indigo-400 transition" onClick={() => inspect(w)}>
+                  <div className="flex items-center justify-between mb-4">
+                    <span className="font-bold text-lg">{w.id}</span>
+                    <span className={'badge ' + w.type}>{levels[w.type]} risk</span>
+                  </div>
+                  <div className="flex justify-between items-center text-sm text-slate-400">Wallet score
+                    <span className="mono text-white font-bold">{w.wallet_score.toFixed(2)}</span>
+                  </div>
+                  <div className="h-1.5 bg-slate-800 rounded-full my-2">
+                    <div className={'h-full rounded-full bar ' + w.type} style={{ width: w.suspicionScore + '%' }} />
+                  </div>
+                  <div className="flex justify-between text-xs text-slate-400 mt-3">
+                    <span>Illicit ratio · {(w.illicit_ratio * 100).toFixed(0)}%</span><span>Max score · {w.max_score.toFixed(2)}</span>
+                  </div>
+                </button>)}
+              </div>
+            </div>
+          </section>}
+          {selectedWallet && <aside className="wallet-panel">
+            <WalletDetails key={selectedWallet.id} wallet={selectedWallet} graph={graphData}
+              onClose={() => setSelectedWallet(null)} onSelect={inspect}
+              onExplore={() => { navigate('explorer'); setFocus(selectedWallet); }} />
+          </aside>}
         </div>
       </main>
     </div>
